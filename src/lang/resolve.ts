@@ -29,7 +29,7 @@ export interface ResolveResult {
   readonly diagnostics: readonly Diagnostic[];
 }
 
-const FIELD_ANNOTATIONS = new Set(["unique", "index", "default", "enum", "count"]);
+const FIELD_ANNOTATIONS = new Set(["unique", "index", "default", "enum", "count", "length"]);
 const COLLECTION_ANNOTATIONS = new Set(["at"]);
 const SCALAR_SET: ReadonlySet<string> = new Set(SCALAR_TYPES);
 
@@ -111,6 +111,7 @@ export function resolve(file: FileNode): ResolveResult {
         defaultValue: flags.defaultValue,
         enumValues: flags.enumValues,
         count: flags.count,
+        length: flags.length,
       });
     }
 
@@ -175,6 +176,7 @@ export function resolve(file: FileNode): ResolveResult {
     let defaultValue: string | number | null = null;
     let enumValues: (string | number)[] | null = null;
     let count: number | null = null;
+    let length: number | null = null;
 
     for (const annotation of annotations) {
       const name = annotation.name.text;
@@ -222,10 +224,19 @@ export function resolve(file: FileNode): ResolveResult {
           count = first.value;
           break;
         }
+        case "length": {
+          const first = annotation.args[0];
+          if (annotation.args.length !== 1 || first?.kind !== "number" || first.value < 0) {
+            report(annotation.span, message("resolve.lengthOneNumber"));
+            break;
+          }
+          length = first.value;
+          break;
+        }
       }
     }
 
-    return { unique, indexed, defaultValue, enumValues, count };
+    return { unique, indexed, defaultValue, enumValues, count, length };
   }
 
   function readPosition(

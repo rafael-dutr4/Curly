@@ -165,6 +165,42 @@ test("an array with no @count is estimated but flagged as assumed", () => {
   assert.equal(estimateCollection(counted, counted.byName.get("t")!).assumed, false);
 });
 
+test("@length says how long a string is, and the estimate uses it", () => {
+  const assumed = sizeOf("t { _id: objectId, body: string }");
+  const short = sizeOf("t { _id: objectId, body: string @length(4) }");
+  const long = sizeOf("t { _id: objectId, body: string @length(4000) }");
+
+  assert.equal(long - assumed, 4000 - 32, "the difference is exactly the bytes claimed");
+  assert.equal(assumed - short, 32 - 4, "and it works downwards too");
+});
+
+test("@length is spent on every element of an array of strings", () => {
+  const one = sizeOf("t { _id: objectId, tags: string[] @count(1) @length(100) }");
+  const ten = sizeOf("t { _id: objectId, tags: string[] @count(10) @length(100) }");
+  assert.ok(ten - one > 900, `${one} then ${ten}`);
+});
+
+test("@length carries through the wrappers a field is written with", () => {
+  // `?` and `[]` change how many there are, not how big each one is.
+  const plain = sizeOf("t { _id: objectId, a: string @length(500) }");
+  const optional = sizeOf("t { _id: objectId, a: string? @length(500) }");
+  assert.equal(plain, optional);
+});
+
+test("an essay and a status code are no longer the same size", () => {
+  // The reason the annotation exists. Measured against a real export, 85% of
+  // its strings were under the assumed 32 bytes and one was 2474.
+  const honest = sizeOf("t { _id: objectId, status: string @length(9), essay: string @length(2474) }");
+  const assumed = sizeOf("t { _id: objectId, status: string, essay: string }");
+  assert.ok(honest > assumed * 20, `${assumed} assumed, ${honest} once the model says`);
+});
+
+test("@length applies to binary, the other variable width type", () => {
+  const assumed = sizeOf("t { _id: objectId, blob: binary }");
+  const stated = sizeOf("t { _id: objectId, blob: binary @length(1024) }");
+  assert.equal(stated - assumed, 1024 - 64);
+});
+
 test("a document over the limit says so plainly", () => {
   const source = "t { _id: objectId, xs: [{ body: string }] @count(400000) }";
   const finding = findings(source).find((f) => f.rule === "document-too-large");

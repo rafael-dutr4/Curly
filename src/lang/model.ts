@@ -90,6 +90,14 @@ export interface ModelField {
    * Null means nobody said, which is what makes an array unbounded.
    */
   readonly count: number | null;
+  /**
+   * From `@length(n)`: how many bytes this string is expected to hold.
+   *
+   * The same idea as `count`, for the other variable length thing in a
+   * document. Null means nobody said, and the estimate falls back to an
+   * assumption that cannot be right for both a status code and an essay.
+   */
+  readonly length: number | null;
 }
 
 export interface Position {

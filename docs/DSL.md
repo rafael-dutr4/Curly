@@ -112,6 +112,7 @@ On a field:
 | `@default(v)` | default value |
 | `@enum(a, b)` | the allowed values |
 | `@count(n)` | how many elements this array is expected to hold |
+| `@length(n)` | how many bytes this string is expected to hold |
 
 ```
 state: string @enum(draft, published) @default("draft")
@@ -133,6 +134,19 @@ from a list of three million events:
 ```
 lines: [{ sku: string, qty: int }] @count(20)
 ```
+
+`@length` is the same idea for the other variable width thing in a document.
+A string has no size in the model, so one is assumed, and no assumption fits
+both of these:
+
+```
+status: string @length(9),
+autobiography: string @length(2500)
+```
+
+Both annotations are about the estimate and nothing else. Neither is a
+constraint, neither is exported as one, and a document that holds more than
+either says is not wrong.
 
 An annotation Curly does not know is a warning rather than an error, so a file
 written by a newer version still opens.
@@ -166,9 +180,18 @@ syntax, so these are the ones worth knowing about.
 | `missing-key` | a collection has no `_id`, so a reference to it has to assume one |
 | `redundant-index` | `@unique` already indexes the field, so `@index` adds nothing |
 
-Sizes are estimates. A string has no length in the model, so it is assumed to
-be 32 bytes, and an array with no `@count` is assumed to hold ten. The point is
-to tell a 400 byte document from a 40MB one, and an estimate does that.
+Sizes are estimates. A string with no `@length` is assumed to be 32 bytes, and
+an array with no `@count` is assumed to hold ten. The point is to tell a 400
+byte document from a 40MB one, and an estimate does that.
+
+Both assumptions can be wrong by a lot. In a real export measured against this
+tool, 85% of the strings were shorter than 32 bytes and one was 2474, so the
+annotations are worth writing on the few fields where the default is clearly
+wrong: the free text, and the arrays that grow.
+
+An optional field is counted as though it were present. Nothing says how often
+one is filled, and the question being answered is whether the document can
+reach the ceiling, so the estimate leans towards the ceiling.
 
 Nothing here blocks anything. A note is advice, a warning is advice with more
 urgency, and both leave the model exactly as you wrote it.

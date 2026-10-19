@@ -281,6 +281,10 @@ export const MESSAGES = {
     en: "@enum needs at least one value",
     "pt-BR": "@enum precisa de pelo menos um valor",
   },
+  "resolve.lengthOneNumber": {
+    en: "@length takes one number, the bytes the string is expected to hold",
+    "pt-BR": "@length recebe um número, os bytes que o texto deve guardar",
+  },
   "resolve.countOneNumber": {
     en: "@count takes one number, the expected size of the array",
     "pt-BR": "@count recebe um número, o tamanho esperado da lista",

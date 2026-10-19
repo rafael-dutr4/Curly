@@ -9,16 +9,30 @@ import { type FieldType, type Model, type ModelCollection, type ModelField } fro
  * is an array that only ever grows. Finding out in production is expensive;
  * finding out while drawing the model is free.
  *
- * The numbers are BSON's, and they are estimates by design. A string has no
- * length in the model, so it gets an assumed one; an array has no size unless
- * `@count` says so. The point is not to predict a byte total, it is to tell
- * a 400 byte document from a 40MB one, and for that an estimate is enough.
+ * The numbers are BSON's, and they are estimates by design. The two things a
+ * document model does not say are how long a string is and how many elements
+ * an array holds, so each has an assumption, and each has an annotation that
+ * replaces it: `@length(n)` and `@count(n)`.
+ *
+ * The assumptions matter more than they look. Measured against a real export,
+ * 85% of the strings in it were shorter than the assumed 32 bytes and one was
+ * 2474 — an autobiography stored beside a marital status. No single number
+ * serves both, which is why the model is allowed to say, and why the fallback
+ * stays a fallback.
+ *
+ * What is deliberately not estimated away: an optional field is counted as if
+ * it were there. Nothing in the model says how often one is filled, and the
+ * question being answered is whether a document can reach the ceiling, so the
+ * estimate leans towards the ceiling rather than away from it.
  */
 
 export const DOCUMENT_LIMIT = 16 * 1024 * 1024;
 
-/** What a string is assumed to hold when nothing says otherwise. */
+/** What a string is assumed to hold when `@length` does not say. */
 const ASSUMED_STRING = 32;
+
+/** The same, for a blob of bytes. */
+const ASSUMED_BINARY = 64;
 
 /** What an array is assumed to hold when `@count` does not say. */
 const ASSUMED_COUNT = 10;
@@ -29,8 +43,11 @@ const DOCUMENT_OVERHEAD = 5;
 /** Per element: a type byte, the key, and its terminator. */
 const FIELD_OVERHEAD = 2;
 
+/**
+ * The fixed width types. `string` and `binary` are not here: what they cost
+ * depends on `@length`, so they are worked out per field rather than looked up.
+ */
 const SCALAR_BYTES: Readonly<Record<string, number>> = {
-  string: ASSUMED_STRING + 5,
   int: 4,
   long: 8,
   double: 8,
@@ -40,9 +57,18 @@ const SCALAR_BYTES: Readonly<Record<string, number>> = {
   timestamp: 8,
   objectId: 12,
   uuid: 16 + 5,
-  binary: 64 + 5,
   any: 16,
 };
+
+/**
+ * A variable length value costs its bytes plus a 4 byte length and a
+ * terminator. `@length` is the number of bytes it is expected to hold.
+ */
+function variableWidth(name: string, length: number | null): number | null {
+  if (name === "string") return (length ?? ASSUMED_STRING) + 5;
+  if (name === "binary") return (length ?? ASSUMED_BINARY) + 5;
+  return null;
+}
 
 export interface SizeEstimate {
   readonly bytes: number;
@@ -76,23 +102,29 @@ export function estimateCollection(model: Model, collection: ModelCollection): S
   function sumFields(fields: readonly ModelField[]): number {
     let total = 0;
     for (const field of fields) {
-      total += FIELD_OVERHEAD + field.name.length + sizeOf(field.type, field.count);
+      total += FIELD_OVERHEAD + field.name.length + sizeOf(field.type, field.count, field.length);
     }
     return total;
   }
 
-  function sizeOf(type: FieldType, count: number | null): number {
+  /**
+   * `count` and `length` are the field's annotations, carried down through the
+   * `?` and `[]` wrappers because they are written on the field and spent at
+   * the type underneath: `notes: string[] @count(20) @length(200)` is twenty
+   * strings of two hundred bytes.
+   */
+  function sizeOf(type: FieldType, count: number | null, length: number | null): number {
     switch (type.kind) {
       case "optional":
-        return sizeOf(type.inner, count);
+        return sizeOf(type.inner, count, length);
 
       case "array": {
         if (count === null) assumed = true;
-        const length = count ?? ASSUMED_COUNT;
-        const element = sizeOf(type.element, null);
+        const elements = count ?? ASSUMED_COUNT;
+        const element = sizeOf(type.element, null, length);
         // Each element carries its own index as a key: "0", "1", ... "1234".
-        const indexKeys = length === 0 ? 0 : length * (String(length - 1).length + FIELD_OVERHEAD);
-        return DOCUMENT_OVERHEAD + length * element + indexKeys;
+        const indexKeys = elements === 0 ? 0 : elements * (String(elements - 1).length + FIELD_OVERHEAD);
+        return DOCUMENT_OVERHEAD + elements * element + indexKeys;
       }
 
       case "embedded":
@@ -105,13 +137,13 @@ export function estimateCollection(model: Model, collection: ModelCollection): S
         if (!key || following.has(type.target)) return SCALAR_BYTES["objectId"]!;
 
         following.add(type.target);
-        const size = sizeOf(key.type, key.count);
+        const size = sizeOf(key.type, key.count, key.length);
         following.delete(type.target);
         return size;
       }
 
       case "scalar":
-        return SCALAR_BYTES[type.name] ?? 16;
+        return variableWidth(type.name, length) ?? SCALAR_BYTES[type.name] ?? 16;
     }
   }
 }

@@ -190,6 +190,26 @@ test("resolving never throws, whatever the input", () => {
   }
 });
 
+test("@length is read off a field", () => {
+  const { model } = compile("t { body: string @length(4000) }");
+  assert.equal(model.collections[0]!.fields[0]!.length, 4000);
+});
+
+test("a field with no @length has none, which is what makes it an assumption", () => {
+  const { model } = compile("t { body: string }");
+  assert.equal(model.collections[0]!.fields[0]!.length, null);
+});
+
+test("@length wants exactly one number, and says so", () => {
+  for (const source of ["t { a: string @length }", "t { a: string @length(1, 2) }", "t { a: string @length(-1) }", 't { a: string @length("big") }']) {
+    const { diagnostics } = compile(source);
+    assert.ok(
+      diagnostics.some((d) => d.severity === "error"),
+      source,
+    );
+  }
+});
+
 test("a self reference resolves and makes a self edge", () => {
   const { model, diagnostics } = compile("node { parent: ref(node)? }");
   assert.deepEqual(diagnostics, []);
