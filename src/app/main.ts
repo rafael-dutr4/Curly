@@ -16,7 +16,16 @@ import { EXAMPLES, pathFor } from "./examples.ts";
 import { type FileHandleLike, openModel, saveModel } from "./files.ts";
 import { attachEditor, attachHistoryShortcuts } from "./editor.ts";
 import { DEFAULT_PROJECT_NAME, nameFromFileName, toFileName } from "./project.ts";
-import { loadBuffer, loadProjectName, loadTheme, saveBuffer, saveProjectName, saveTheme } from "./storage.ts";
+import {
+  loadBuffer,
+  loadProjectName,
+  loadTheme,
+  loadUnnest,
+  saveBuffer,
+  saveProjectName,
+  saveTheme,
+  saveUnnest,
+} from "./storage.ts";
 import { starter } from "./starter.ts";
 import { attachTooltips } from "./tooltip.ts";
 
@@ -44,6 +53,17 @@ const svg = document.getElementById("diagram") as SVGSVGElement | null;
 
 if (textarea && diagnostics && svg) {
   const model = createDocument(loadBuffer() ?? starter(locale()));
+
+  /**
+   * How the model is drawn, which is not part of the model.
+   *
+   * Unnesting changes no text and is not written to the file: two people
+   * reading the same `.curly` can look at it differently, and the diff is the
+   * same either way. It is remembered across a reload the way the theme is,
+   * because it is the same kind of choice.
+   */
+  let unnest = loadUnnest();
+  const drawing = (): ReturnType<typeof layout> => layout(model.compilation().model, { unnest });
 
   const workspace = document.getElementById("workspace");
   const sourceToggle = document.getElementById("toggle-source") as HTMLButtonElement | null;
@@ -75,7 +95,7 @@ if (textarea && diagnostics && svg) {
 
   const rect = svg.getBoundingClientRect();
   const aspect = rect.height > 0 ? rect.width / rect.height : 1.5;
-  const viewport = attachViewport(svg, fit(layout(model.compilation().model), aspect));
+  const viewport = attachViewport(svg, fit(drawing(), aspect));
 
   attachInteraction({
     svg,
@@ -85,7 +105,7 @@ if (textarea && diagnostics && svg) {
   });
 
   const draw = (): void => {
-    renderDiagram(svg, layout(model.compilation().model));
+    renderDiagram(svg, drawing());
   };
 
   /**
@@ -98,8 +118,10 @@ if (textarea && diagnostics && svg) {
    */
   const refit = (): void => {
     const size = svg.getBoundingClientRect();
-    viewport.set(fit(layout(model.compilation().model), size.height > 0 ? size.width / size.height : 1.5));
+    viewport.set(fit(drawing(), size.height > 0 ? size.width / size.height : 1.5));
   };
+
+  wireUnnest();
 
   const project = createProjectName();
   wireFiles(model, project);
@@ -122,8 +144,7 @@ if (textarea && diagnostics && svg) {
         // The picture takes the page's own background, so a dark diagram does
         // not arrive as dark text on nothing.
         const background = getComputedStyle(document.body).backgroundColor;
-        const drawing = layout(model.compilation().model);
-        void svgToPng(diagramSvg(svg, drawing, background))
+        void svgToPng(diagramSvg(svg, drawing(), background))
           .then((blob) => downloadBlob(project.fileName(".png"), blob))
           .catch(() => {
             // Nothing to fall back to, and a thrown promise in the console is
@@ -191,6 +212,24 @@ if (textarea && diagnostics && svg) {
 
   draw();
   updateExports();
+
+  /**
+   * The Unnest switch. Redrawing is not enough on its own: the boxes end up
+   * somewhere completely different, so the view is refitted the way it is for
+   * a freshly loaded model, rather than leaving the diagram scrolled to where
+   * something used to be.
+   */
+  function wireUnnest(): void {
+    const button = document.getElementById("toggle-unnest") as HTMLButtonElement | null;
+    button?.setAttribute("aria-pressed", String(unnest));
+    button?.addEventListener("click", () => {
+      unnest = !unnest;
+      saveUnnest(unnest);
+      button.setAttribute("aria-pressed", String(unnest));
+      draw();
+      refit();
+    });
+  }
 }
 
 function errorItem(message: string): HTMLLIElement {

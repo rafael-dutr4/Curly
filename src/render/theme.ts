@@ -13,9 +13,11 @@ export const FONT_STACK = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Conso
 export const CLASS = {
   edges: "curly-edges",
   edge: "curly-edge",
+  embedEdge: "curly-edge-embed",
   boxes: "curly-boxes",
   box: "curly-box",
   nested: "curly-box-nested",
+  promoted: "curly-box-promoted",
   pinned: "curly-box-pinned",
   frame: "curly-frame",
   header: "curly-header",

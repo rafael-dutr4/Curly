@@ -281,3 +281,123 @@ test("a picture of a dragged model would contain all of it", () => {
     );
   }
 });
+
+// --- unnesting ------------------------------------------------------------
+
+/**
+ * The unnest view lifts an array of embedded documents out to a box of its
+ * own. It changes geometry and nothing else: the same model, the same text,
+ * the same spans, drawn somewhere the eye can follow past four levels of
+ * indentation.
+ */
+
+const NESTED_MODEL = "users { profile: { name: string }, orders: [{ sku: string }] }";
+
+function unnested(source: string): LayoutBox[] {
+  return [...layout(compile(source).model, { unnest: true }).boxes];
+}
+
+test("without the option nothing moves, so every existing drawing is untouched", () => {
+  assert.deepEqual(layout(compile(NESTED_MODEL).model), layout(compile(NESTED_MODEL).model, {}));
+});
+
+test("an array of documents becomes a box of its own", () => {
+  const promoted = unnested(NESTED_MODEL).find((b) => b.promoted);
+  assert.ok(promoted, "no box was lifted out");
+  assert.equal(promoted.name, "users.orders[]");
+  assert.deepEqual(promoted.promoted, { owner: "users", path: ["orders"] });
+  assert.deepEqual(
+    promoted.rows.map((r) => r.name),
+    ["sku"],
+  );
+});
+
+test("a single embedded document stays where it was written", () => {
+  // Only arrays carry the weight and the depth. A fixed record reads better
+  // inside its parent than as a box on the end of a line.
+  const users = unnested(NESTED_MODEL).find((b) => b.name === "users")!;
+  assert.ok(users.rows.find((r) => r.name === "profile")!.nested, "profile is still nested");
+  assert.equal(users.rows.find((r) => r.name === "orders")!.nested, null, "orders is not");
+});
+
+test("the field that was lifted out keeps its row, its type and its span", () => {
+  const source = "users { orders: [{ sku: string }] }";
+  const row = unnested(source).find((b) => b.name === "users")!.rows[0]!;
+  const original = layout(compile(source).model).boxes[0]!.rows[0]!;
+  assert.match(row.typeLabel, /^\{ \}\[\]/, "the type still says what the field is");
+  assert.deepEqual(row.span, original.span, "and still points at the same text");
+});
+
+test("a promoted box carries the path the edit operations address it by", () => {
+  const source = "users { orders: [{ lines: [{ sku: string }] }] }";
+  const deep = unnested(source).find((b) => b.name === "users.orders.lines[]");
+  assert.ok(deep, "a nested array inside a promoted box is promoted too");
+  assert.deepEqual(deep.promoted, { owner: "users", path: ["orders", "lines"] });
+});
+
+test("each promoted box is linked to the row it came from", () => {
+  const drawing = layout(compile("users { a: int, orders: [{ sku: string }] }").model, { unnest: true });
+  const edge = drawing.edges.find((e) => e.kind === "embed");
+  assert.ok(edge, "no link was drawn");
+  assert.equal(edge.from, "users");
+  assert.equal(edge.to, "users.orders[]");
+
+  const users = drawing.boxes.find((b) => b.name === "users")!;
+  const row = users.rows.find((r) => r.name === "orders")!;
+  assert.equal(edge.x1, users.x + users.width, "the line leaves the right side");
+  assert.equal(edge.y1, users.y + row.y + LINE_HEIGHT / 2, "level with its own row, not the box centre");
+});
+
+test("a reference is still a reference, and is not confused with a lifted box", () => {
+  const drawing = layout(compile("users { orders: ref(order)[] }\norder { _id: objectId }").model, { unnest: true });
+  assert.deepEqual(
+    drawing.edges.map((e) => e.kind),
+    ["ref"],
+  );
+});
+
+test("a promoted box sits to the right of the box it came from", () => {
+  const drawing = layout(compile("users { orders: [{ sku: string }] }").model, { unnest: true });
+  const users = drawing.boxes.find((b) => b.name === "users")!;
+  const orders = drawing.boxes.find((b) => b.name === "users.orders[]")!;
+  assert.equal(orders.x, users.x + users.width + COLUMN_GAP);
+});
+
+test("promoted boxes do not land on top of anything, including each other", () => {
+  // Two arrays a single row apart would be placed at the same height if
+  // nothing pushed the second one down.
+  const source = "users { a: [{ x: int }], b: [{ y: int }], c: [{ z: int }] }";
+  const all = unnested(source);
+  for (let i = 0; i < all.length; i += 1) {
+    for (let j = i + 1; j < all.length; j += 1) {
+      const a = all[i]!;
+      const b = all[j]!;
+      const hit = a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+      assert.ok(!hit, `${a.name} overlaps ${b.name}`);
+    }
+  }
+});
+
+test("unnesting a deep model flattens it", () => {
+  const source = "a { b: [{ c: [{ d: [{ e: [{ f: string }] }] }] }] }";
+  const depth = (box: LayoutBox): number =>
+    1 + Math.max(0, ...box.rows.map((r) => (r.nested ? depth(r.nested) : 0)));
+
+  assert.equal(Math.max(...boxes(source).map(depth)), 5, "nested, it is five boxes deep");
+  assert.equal(Math.max(...unnested(source).map(depth)), 1, "unnested, nothing is inside anything");
+});
+
+test("the frame still contains every box once they have been lifted out", () => {
+  const drawing = layout(compile("users @at(-100, -50) { orders: [{ sku: string }] }").model, { unnest: true });
+  for (const box of drawing.boxes) {
+    assert.ok(box.x >= drawing.minX && box.y >= drawing.minY, `${box.name} above or left of the frame`);
+    assert.ok(
+      box.x + box.width <= drawing.minX + drawing.width && box.y + box.height <= drawing.minY + drawing.height,
+      `${box.name} past the right or bottom of the frame`,
+    );
+  }
+});
+
+test("unnesting is deterministic, so the same model draws the same way twice", () => {
+  assert.deepEqual(unnested(NESTED_MODEL), unnested(NESTED_MODEL));
+});

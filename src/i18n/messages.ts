@@ -50,6 +50,11 @@ export const MESSAGES = {
     en: "Replace the model with one of the worked examples",
     "pt-BR": "Substitua o modelo por um dos exemplos comentados",
   },
+  "toolbar.unnest": { en: "Unnest", "pt-BR": "Desaninhar" },
+  "toolbar.unnest.tip": {
+    en: "Draw each array of embedded documents as its own box, linked to the field it came from",
+    "pt-BR": "Desenhe cada vetor de documentos embutidos como uma caixa própria, ligada ao campo de onde veio",
+  },
   // "Source" is the name of the pane in both languages, by request.
   "toolbar.source": { en: "Source", "pt-BR": "Source" },
   "toolbar.source.tip": {

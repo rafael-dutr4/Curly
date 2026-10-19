@@ -80,7 +80,10 @@ export function attachInteraction(context: InteractionContext): void {
     if (action) return; // handled on click, where a press and release both landed
 
     const box = target.closest<SVGGElement>("[data-collection]");
-    if (box) startDragging(context, event, box);
+    // A promoted box has no `@at` of its own to write: it is placed beside the
+    // field it came from, and dragging it would move the collection instead,
+    // which is not what anyone reaching for it means.
+    if (box && !box.dataset.promoted) startDragging(context, event, box);
   });
 
   svg.addEventListener("click", (event: MouseEvent) => {
@@ -570,7 +573,11 @@ function startLinking(context: InteractionContext, event: PointerEvent, target: 
     // The pointer is captured, so the event target is the svg. Ask the document
     // what is actually under the cursor instead.
     const dropped = context.svg.ownerDocument.elementFromPoint(upEvent.clientX, upEvent.clientY);
-    const target_ = dropped?.closest<SVGGElement>("[data-collection]")?.dataset.collection;
+    const box = dropped?.closest<SVGGElement>("[data-collection]");
+    // An embedded document is not a reference target: it has no name in the
+    // model to write inside `ref(...)`. Dropping on one does nothing rather
+    // than quietly pointing at the collection it was lifted out of.
+    const target_ = box?.dataset.promoted ? undefined : box?.dataset.collection;
     if (!target_) return;
     context.document.run((s, m) => ops.makeReference(s, m, ref, target_));
   };

@@ -39,7 +39,26 @@ import {
  * Coordinates: a box's x and y are absolute. Everything inside a box (rows,
  * nested boxes) is relative to that box, so the renderer can emit one
  * translate per box and forget about the parent.
+ *
+ * The one option is `unnest`, which changes the answer to the first question
+ * for arrays of embedded documents: instead of a box inside a box, the array
+ * is lifted out to a box of its own beside its parent, and the field it came
+ * from keeps a stub row with a line to it. Nothing about the model changes,
+ * only where the geometry puts it, which is why this is an argument to layout
+ * and not an annotation in the file.
  */
+
+export interface LayoutOptions {
+  /**
+   * Draw an array of embedded documents as its own box linked to its parent,
+   * rather than nested inside it.
+   *
+   * Only arrays. A fixed record like `personalData` reads better where it is
+   * written; an array is the thing that carries the weight, the risk and, past
+   * three or four levels, the indentation nobody can follow.
+   */
+  readonly unnest?: boolean;
+}
 
 export interface LayoutRow {
   readonly name: string;
@@ -70,11 +89,22 @@ export interface LayoutBox {
   readonly rows: readonly LayoutRow[];
   /** True when the position came from `@at` rather than from auto placement. */
   readonly pinned: boolean;
+  /**
+   * Set when this box was lifted out of a parent by `unnest`.
+   *
+   * It carries the collection the field belongs to and the path to it, because
+   * that pair is what every edit operation addresses a field by. A promoted
+   * box is still that collection's text: keeping the pair here is what lets it
+   * be edited exactly as it could be while it was nested.
+   */
+  readonly promoted: { readonly owner: string; readonly path: readonly string[] } | null;
   /** The "add field" strip at the bottom, relative to the box. Always reserved. */
   readonly addRow: { readonly y: number; readonly height: number };
 }
 
 export interface LayoutEdge {
+  /** `ref` is a reference in the model. `embed` is a box that was unnested. */
+  readonly kind: "ref" | "embed";
   readonly from: string;
   readonly to: string;
   readonly fieldName: string;
@@ -105,10 +135,14 @@ export interface Layout {
   readonly height: number;
 }
 
-export function layout(model: Model): Layout {
-  const sized = model.collections.map((collection) => sizeCollection(collection));
+export function layout(model: Model, options: LayoutOptions = {}): Layout {
+  const promotions: Promotion[] = [];
+  const sized = model.collections.map((collection) =>
+    sizeCollection(collection, Boolean(options.unnest), promotions),
+  );
   const placed = place(sized, model);
-  const boxes = placed;
+  const lifted = pack(placed, promotions);
+  const boxes = [...placed, ...lifted.map((l) => l.box)];
   const byName = new Map(boxes.map((b) => [b.name, b]));
 
   const edges: LayoutEdge[] = [];
@@ -117,6 +151,10 @@ export function layout(model: Model): Layout {
     const to = byName.get(edge.to);
     if (!from || !to) continue;
     edges.push(connect(from, to, edge.fieldName, edge.span));
+  }
+  for (const item of lifted) {
+    const parent = byName.get(item.promotion.parent);
+    if (parent) edges.push(anchor(parent, item.box, item.promotion));
   }
 
   let left = Infinity;
@@ -152,8 +190,54 @@ interface Sized {
   readonly collection: ModelCollection;
 }
 
-function sizeCollection(collection: ModelCollection): Sized {
-  return { box: sizeBox(collection.name, collection.nameSpan, collection.span, collection.fields, false), collection };
+/**
+ * A box that was lifted out of a parent, with where it came from.
+ *
+ * `anchorY` is measured down from the top of the top level box being sized,
+ * not from the row's immediate container, because the line has to be drawn
+ * once the parent has been placed and by then the containers in between are
+ * just numbers already added up.
+ */
+interface Promotion {
+  readonly box: LayoutBox;
+  /** The box the field was written in: a collection, or another promotion. */
+  readonly parent: string;
+  readonly anchorY: number;
+}
+
+/**
+ * What the recursion needs to carry down. It exists because sizing a field is
+ * no longer a question about that field alone: whether it becomes a box of its
+ * own depends on the option, and the box it becomes has to be able to name
+ * itself and be edited, which needs the collection it belongs to and the path
+ * to it from there.
+ */
+interface SizeContext {
+  readonly unnest: boolean;
+  /** The collection all of this text belongs to, however deep it is written. */
+  readonly owner: string;
+  /** The name of the top level box being sized, which a promotion links back to. */
+  readonly parent: string;
+  /** The field path from the collection down to the block being sized. */
+  readonly path: readonly string[];
+  /** How far the block being sized sits below the top of that top level box. */
+  readonly originY: number;
+  readonly out: Promotion[];
+}
+
+function sizeCollection(collection: ModelCollection, unnest: boolean, out: Promotion[]): Sized {
+  const context: SizeContext = {
+    unnest,
+    owner: collection.name,
+    parent: collection.name,
+    path: [],
+    originY: 0,
+    out,
+  };
+  return {
+    box: sizeBox(collection.name, collection.nameSpan, collection.span, collection.fields, false, context),
+    collection,
+  };
 }
 
 /**
@@ -167,6 +251,8 @@ function sizeBox(
   span: Span,
   fields: readonly ModelField[],
   nestedBox: boolean,
+  context: SizeContext,
+  promoted: { owner: string; path: readonly string[] } | null = null,
 ): LayoutBox {
   const rows: LayoutRow[] = [];
   let y = HEADER_HEIGHT + BODY_GAP;
@@ -174,6 +260,40 @@ function sizeBox(
 
   for (const field of fields) {
     const base = baseFieldType(field.type);
+    const fieldPath = [...context.path, field.name];
+
+    // An array of documents, drawn as a box of its own beside this one. The
+    // row stays where it is and keeps the field's type, so the shape of the
+    // document is still readable here; only the contents moved.
+    if (base.kind === "embedded" && context.unnest && isArray(field.type)) {
+      const name = [context.owner, ...fieldPath].join(".") + wrappers(field.type);
+      const box = sizeBox(name, field.nameSpan, field.span, base.fields, false, {
+        ...context,
+        parent: name,
+        path: fieldPath,
+        originY: 0,
+      }, { owner: context.owner, path: fieldPath });
+      context.out.push({ box, parent: context.parent, anchorY: context.originY + y + LINE_HEIGHT / 2 });
+
+      const typeLabel = `${labelOf(field.type)} \u2192`;
+      const width = KEY_COLUMN + textWidth(field.name) + NAME_TYPE_GAP * textWidth(" ") + textWidth(typeLabel) + badgeWidth(field);
+      rows.push({
+        name: field.name,
+        nameSpan: field.nameSpan,
+        span: field.span,
+        typeLabel,
+        unique: field.unique,
+        indexed: field.indexed,
+        x: PADDING_X + KEY_COLUMN,
+        y,
+        width,
+        height: LINE_HEIGHT,
+        nested: null,
+      });
+      contentWidth = Math.max(contentWidth, width);
+      y += LINE_HEIGHT;
+      continue;
+    }
 
     if (base.kind === "embedded") {
       // An embedded document is a box drawn under its field name, indented.
@@ -183,6 +303,7 @@ function sizeBox(
         field.span,
         base.fields,
         true,
+        { ...context, path: fieldPath, originY: context.originY + y + PADDING_Y },
       );
       const height = nested.height + PADDING_Y;
       rows.push({
@@ -233,6 +354,7 @@ function sizeBox(
     height: y + LINE_HEIGHT + PADDING_Y,
     rows,
     pinned: false,
+    promoted,
     addRow: { y, height: LINE_HEIGHT },
   };
 }
@@ -240,6 +362,13 @@ function sizeBox(
 function badgeWidth(field: ModelField): number {
   const badges = (field.unique ? 1 : 0) + (field.indexed ? 1 : 0);
   return badges === 0 ? 0 : textWidth("  ") + badges * textWidth("U ");
+}
+
+/** True when the type is an array at any level, ignoring the `?` around it. */
+function isArray(type: FieldType): boolean {
+  if (type.kind === "array") return true;
+  if (type.kind === "optional") return isArray(type.inner);
+  return false;
 }
 
 /** The `?` and `[]` written after a type, innermost first, as they appear in the source. */
@@ -354,11 +483,110 @@ function assignLayers(names: readonly string[], model: Model): Map<string, numbe
   return layers;
 }
 
+// --- packing the boxes that were lifted out ------------------------------
+
+interface Lifted {
+  readonly box: LayoutBox;
+  readonly promotion: Promotion;
+}
+
+/**
+ * Place every box that was lifted out of a parent.
+ *
+ * These are not part of the reference graph, so layering has nothing to say
+ * about them. What they have instead is a parent that is already somewhere,
+ * which is a better anchor than a column: a promoted box goes immediately to
+ * the right of the box it came from, level with the row it came from, so the
+ * eye follows the line without having to search for the other end.
+ *
+ * Then it is pushed down past anything already there. That is a rough answer
+ * rather than a packing algorithm, and it is the right size of answer: the
+ * boxes are readable and nothing lands on top of anything, which is all this
+ * view is for. Every box remains draggable if a particular model wants a
+ * different arrangement.
+ *
+ * Parents are placed before their children because a child's path is longer
+ * than its parent's, so sorting by path length puts every parent first.
+ */
+function pack(placed: readonly LayoutBox[], promotions: readonly Promotion[]): Lifted[] {
+  const order = [...promotions].sort(
+    (a, b) => (a.box.promoted?.path.length ?? 0) - (b.box.promoted?.path.length ?? 0),
+  );
+
+  const byName = new Map<string, LayoutBox>(placed.map((b) => [b.name, b]));
+  const taken: LayoutBox[] = [...placed];
+  const lifted: Lifted[] = [];
+
+  for (const promotion of order) {
+    const parent = byName.get(promotion.parent);
+    if (!parent) continue;
+
+    const x = parent.x + parent.width + COLUMN_GAP;
+    let y = parent.y + promotion.anchorY - HEADER_HEIGHT;
+
+    // Each pass drops the box below one thing it overlapped, so a pass that
+    // moves nothing means it is clear. The guard is what makes that a loop
+    // with an end rather than a hope.
+    for (let pass = 0; pass <= taken.length; pass += 1) {
+      let moved = false;
+      for (const other of taken) {
+        if (!overlaps(x, y, promotion.box, other)) continue;
+        y = other.y + other.height + BOX_GAP;
+        moved = true;
+      }
+      if (!moved) break;
+    }
+
+    const box = { ...promotion.box, x, y };
+    byName.set(box.name, box);
+    taken.push(box);
+    lifted.push({ box, promotion });
+  }
+
+  return lifted;
+}
+
+function overlaps(x: number, y: number, box: LayoutBox, other: LayoutBox): boolean {
+  return (
+    x < other.x + other.width + BOX_GAP &&
+    other.x < x + box.width + BOX_GAP &&
+    y < other.y + other.height + BOX_GAP &&
+    other.y < y + box.height + BOX_GAP
+  );
+}
+
 // --- edges ----------------------------------------------------------------
+
+/**
+ * The line from the row a document was lifted out of to the box holding it.
+ *
+ * It leaves the right side of the parent at the row's own height rather than
+ * at the parent's centre, because with several arrays in one collection the
+ * lines would otherwise all start at the same point and the drawing would
+ * stop saying which box came from which field.
+ */
+function anchor(parent: LayoutBox, child: LayoutBox, promotion: Promotion): LayoutEdge {
+  const x1 = parent.x + parent.width;
+  const y1 = parent.y + promotion.anchorY;
+  const end = borderPoint(child, { x: x1, y: y1 });
+  return {
+    kind: "embed",
+    from: parent.name,
+    to: child.name,
+    fieldName: child.promoted?.path.at(-1) ?? child.name,
+    span: child.span,
+    x1,
+    y1,
+    x2: end.x,
+    y2: end.y,
+    selfLoop: false,
+  };
+}
 
 function connect(from: LayoutBox, to: LayoutBox, fieldName: string, span: Span): LayoutEdge {
   if (from.name === to.name) {
     return {
+      kind: "ref",
       from: from.name,
       to: to.name,
       fieldName,
@@ -376,7 +604,18 @@ function connect(from: LayoutBox, to: LayoutBox, fieldName: string, span: Span):
   const start = borderPoint(from, toCenter);
   const end = borderPoint(to, fromCenter);
 
-  return { from: from.name, to: to.name, fieldName, span, x1: start.x, y1: start.y, x2: end.x, y2: end.y, selfLoop: false };
+  return {
+    kind: "ref",
+    from: from.name,
+    to: to.name,
+    fieldName,
+    span,
+    x1: start.x,
+    y1: start.y,
+    x2: end.x,
+    y2: end.y,
+    selfLoop: false,
+  };
 }
 
 function centerOf(box: LayoutBox): { x: number; y: number } {

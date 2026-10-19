@@ -33,7 +33,18 @@ export function renderDiagram(svg: SVGSVGElement, drawing: Layout): void {
   for (const edge of drawing.edges) edges.append(renderEdge(document, edge));
 
   const boxes = create(document, "g", { class: CLASS.boxes });
-  for (const box of drawing.boxes) boxes.append(renderBox(document, box, false, []));
+  for (const box of drawing.boxes) {
+    // A box that was lifted out of a collection is drawn at the top level but
+    // is still that collection's text, so it is seeded with the path it came
+    // from. Everything inside it then addresses itself exactly as it did when
+    // it was nested, and every edit operation keeps working unchanged.
+    const promoted = box.promoted;
+    boxes.append(
+      promoted
+        ? renderBox(document, box, true, promoted.path, promoted.owner)
+        : renderBox(document, box, false, []),
+    );
+  }
 
   // Edges first so boxes paint over them.
   svg.replaceChildren(defs, edges, boxes);
@@ -48,6 +59,7 @@ function renderBox(
 ): SVGElement {
   const classes: string[] = [CLASS.box];
   if (nested) classes.push(CLASS.nested);
+  if (box.promoted) classes.push(CLASS.promoted);
   if (box.pinned) classes.push(CLASS.pinned);
 
   const group = create(document, "g", {
@@ -58,6 +70,14 @@ function renderBox(
   // Only a collection carries a name the operations can address. A nested box
   // is reached through the path of the field that holds it.
   if (!nested) group.dataset.collection = box.name;
+  // A promoted box names its collection too, because a click inside it has to
+  // resolve to one. It says so, though: it is not a collection, and the things
+  // that only make sense on one (dragging it to an `@at`, deleting it, being
+  // the target of a reference) ask before assuming.
+  if (box.promoted) {
+    group.dataset.collection = box.promoted.owner;
+    group.dataset.promoted = "true";
+  }
   group.dataset.containerPath = path.join(".");
 
   group.append(
@@ -238,7 +258,8 @@ function action(document: Document, x: number, y: number, name: string): SVGElem
 }
 
 function renderEdge(document: Document, edge: LayoutEdge): SVGElement {
-  const group = create(document, "g", { class: CLASS.edge, ...spanAttributes(edge.span) });
+  const classes = edge.kind === "embed" ? `${CLASS.edge} ${CLASS.embedEdge}` : CLASS.edge;
+  const group = create(document, "g", { class: classes, ...spanAttributes(edge.span) });
   group.dataset.from = edge.from;
   group.dataset.to = edge.to;
   group.append(

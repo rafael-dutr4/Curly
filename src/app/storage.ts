@@ -14,6 +14,7 @@ const BUFFER = "curly.buffer";
 const PROJECT = "curly.project";
 const THEME = "curly.theme";
 const LOCALE = "curly.locale";
+const UNNEST = "curly.unnest";
 
 function read(key: string): string | null {
   try {
@@ -63,6 +64,15 @@ export function loadTheme(): "light" | "dark" | null {
 
 export function saveTheme(theme: "light" | "dark"): void {
   write(THEME, theme);
+}
+
+/** Whether embedded arrays are drawn as boxes of their own. Off unless stored. */
+export function loadUnnest(): boolean {
+  return read(UNNEST) === "true";
+}
+
+export function saveUnnest(unnest: boolean): void {
+  write(UNNEST, String(unnest));
 }
 
 /** Null means nobody has chosen, so the browser's own languages decide. */
