@@ -106,7 +106,16 @@ been built so far, so no grammar rule is needed per combination:
 
 Indent examples by four spaces so they survive `git log` without a code fence. The same rule applies to the code itself: comments explain the mechanism and why it was chosen, not what the next line does.
 
+## Project documentation
+
+`docs/OVERVIEW.md` is the project overview: why Curly exists, how it works, the technical decisions and the current status. It is written in the user's direct, first person style. When a change makes it inaccurate (a feature built, an export added, a decision reversed), update it in the same commit.
+
+This repository is public. Nothing personal goes into the docs: no credentials, no private paths beyond `~/personal/curly`, nothing about other people.
+
+Do not write to the user's Obsidian vault (`/Users/dutra/personal/mind`). It is a personal notebook written by hand, and agents do not document projects there.
+
 ##### References
 
 - `README.md`: what Curly is and how to run it.
 - `docs/DSL.md`: the language reference.
+- `docs/OVERVIEW.md`: the project overview and its decisions.

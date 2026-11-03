@@ -82,5 +82,6 @@ Pushing to `master` builds and publishes to GitHub Pages. `dist/` is not committ
 ##### References
 
 - `docs/DSL.md`: the language reference.
+- `docs/OVERVIEW.md`: why Curly exists, the decisions behind it and its status.
 - `examples/`: two models with the reasoning behind their shape written in comments.
 - `AGENTS.md`: the contract for agents working on this repository.
